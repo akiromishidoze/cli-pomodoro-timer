@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Pomodoro Timer</title>
+<style>
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-family: "Courier New", monospace;
+    background: #1e1e2e;
+    color: #cdd6f4;
+  }
+  h1 { margin: 0 0 1rem; font-weight: normal; letter-spacing: 2px; }
+  .phase { color: #f9e2af; margin-bottom: 0.5rem; text-transform: uppercase; }
+  .time {
+    font-size: 6rem;
+    font-variant-numeric: tabular-nums;
+    margin: 0.5rem 0;
+  }
+  .cycle { color: #a6adc8; margin-bottom: 1.5rem; }
+  .controls button {
+    background: #313244;
+    color: #cdd6f4;
+    border: 1px solid #45475a;
+    padding: 0.6rem 1.2rem;
+    font-family: inherit;
+    font-size: 1rem;
+    margin: 0 0.3rem;
+    cursor: pointer;
+    border-radius: 4px;
+  }
+  .controls button:hover { background: #45475a; }
+  .settings {
+    margin-top: 2rem;
+    display: grid;
+    grid-template-columns: auto 80px;
+    gap: 0.5rem 1rem;
+    color: #a6adc8;
+    font-size: 0.9rem;
+  }
+  .settings input {
+    background: #313244;
+    color: #cdd6f4;
+    border: 1px solid #45475a;
+    padding: 0.3rem;
+    width: 60px;
+    font-family: inherit;
+  }
+</style>
+</head>
+<body>
+  <h1>POMODORO</h1>
+  <div class="phase" id="phase">Ready</div>
+  <div class="time" id="time">25:00</div>
+  <div class="cycle" id="cycle">Cycle 0 / 4</div>
+
+  <div class="controls">
+    <button id="start">Start</button>
+    <button id="pause">Pause</button>
+    <button id="reset">Reset</button>
+    <button id="skip">Skip</button>
+  </div>
+
+  <div class="settings">
+    <label for="work">Work (min)</label>
+    <input id="work" type="number" min="1" value="25" />
+    <label for="short">Short break</label>
+    <input id="short" type="number" min="1" value="5" />
+    <label for="long">Long break</label>
+    <input id="long" type="number" min="1" value="15" />
+    <label for="cycles">Cycles</label>
+    <input id="cycles" type="number" min="1" value="4" />
+  </div>
+
+<script>
+  const phaseEl = document.getElementById("phase");
+  const timeEl = document.getElementById("time");
+  const cycleEl = document.getElementById("cycle");
+
+  const state = {
+    phase: "Ready",
+    cycle: 0,
+    remaining: 25 * 60,
+    running: false,
+    intervalId: null,
+  };
+
+  function settings() {
+    return {
+      work: +document.getElementById("work").value,
+      short: +document.getElementById("short").value,
+      long: +document.getElementById("long").value,
+      cycles: +document.getElementById("cycles").value,
+    };
+  }
+
+  function format(seconds) {
+    const m = Math.floor(seconds / 60).toString().padStart(2, "0");
+    const s = (seconds % 60).toString().padStart(2, "0");
+    return `${m}:${s}`;
+  }
+
+  function render() {
+    phaseEl.textContent = state.phase;
+    timeEl.textContent = format(state.remaining);
+    cycleEl.textContent = `Cycle ${state.cycle} / ${settings().cycles}`;
+    document.title = `${format(state.remaining)} - ${state.phase}`;
+  }
+
+  function beep() {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain).connect(ctx.destination);
+      osc.frequency.value = 880;
+      osc.type = "sine";
+      gain.gain.setValueAtTime(0.2, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.6);
+    } catch (_) {}
+  }
+
+  function nextPhase() {
+    const s = settings();
+    if (state.phase === "Ready" || state.phase === "Break" || state.phase === "Long Break") {
+      state.cycle += 1;
+      if (state.cycle > s.cycles) {
+        stop();
+        state.phase = "Done";
+        state.remaining = 0;
+        render();
+        return;
+      }
+      state.phase = "Work";
+      state.remaining = s.work * 60;
+    } else {
+      if (state.cycle % 4 === 0) {
+        state.phase = "Long Break";
+        state.remaining = s.long * 60;
+      } else if (state.cycle >= s.cycles) {
+        stop();
+        state.phase = "Done";
+        state.remaining = 0;
+        render();
+        return;
+      } else {
+        state.phase = "Break";
+        state.remaining = s.short * 60;
+      }
+    }
+    beep();
+    render();
+  }
+
+  function tick() {
+    state.remaining -= 1;
+    if (state.remaining <= 0) {
+      nextPhase();
+    } else {
+      render();
+    }
+  }
+
+  function start() {
+    if (state.running) return;
+    if (state.phase === "Ready" || state.phase === "Done") {
+      state.cycle = 0;
+      nextPhase();
+    }
+    state.running = true;
+    state.intervalId = setInterval(tick, 1000);
+  }
+
+  function pause() {
+    state.running = false;
+    clearInterval(state.intervalId);
+  }
+
+  function stop() {
+    pause();
+  }
+
+  function reset() {
+    pause();
+    state.phase = "Ready";
+    state.cycle = 0;
+    state.remaining = settings().work * 60;
+    render();
+  }
+
+  function skip() {
+    if (state.phase === "Ready") return;
+    nextPhase();
+  }
+
+  document.getElementById("start").addEventListener("click", start);
+  document.getElementById("pause").addEventListener("click", pause);
+  document.getElementById("reset").addEventListener("click", reset);
+  document.getElementById("skip").addEventListener("click", skip);
+  for (const id of ["work", "short", "long", "cycles"]) {
+    document.getElementById(id).addEventListener("change", () => {
+      if (!state.running && state.phase === "Ready") {
+        state.remaining = settings().work * 60;
+      }
+      render();
+    });
+  }
+
+  render();
+</script>
+</body>
+</html>

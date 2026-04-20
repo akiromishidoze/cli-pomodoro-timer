@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Pomodoro Timer (React)</title>
+<style>
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #0f172a;
+    color: #e2e8f0;
+    font-family: "JetBrains Mono", "Courier New", monospace;
+  }
+  #root { width: 100%; max-width: 480px; padding: 2rem; }
+  .card {
+    background: #1e293b;
+    border: 1px solid #334155;
+    border-radius: 12px;
+    padding: 2rem;
+    text-align: center;
+  }
+  h1 { margin: 0 0 0.25rem; font-weight: 500; letter-spacing: 3px; }
+  .subtitle { color: #94a3b8; margin-bottom: 1.5rem; font-size: 0.8rem; }
+  .phase-pill {
+    display: inline-block;
+    padding: 0.25rem 0.75rem;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    margin-bottom: 1rem;
+  }
+  .phase-work { background: #7f1d1d; color: #fecaca; }
+  .phase-break { background: #064e3b; color: #a7f3d0; }
+  .phase-long { background: #1e3a8a; color: #bfdbfe; }
+  .phase-ready, .phase-done { background: #334155; color: #cbd5e1; }
+  .time {
+    font-size: 5rem;
+    font-variant-numeric: tabular-nums;
+    margin: 0.5rem 0;
+  }
+  .cycle { color: #94a3b8; margin-bottom: 1.5rem; }
+  .controls { display: flex; gap: 0.5rem; justify-content: center; flex-wrap: wrap; }
+  button {
+    background: #334155;
+    color: #e2e8f0;
+    border: 1px solid #475569;
+    padding: 0.6rem 1.1rem;
+    font-family: inherit;
+    font-size: 0.9rem;
+    cursor: pointer;
+    border-radius: 6px;
+    transition: background 0.15s;
+  }
+  button:hover { background: #475569; }
+  button.primary { background: #6366f1; border-color: #6366f1; }
+  button.primary:hover { background: #4f46e5; }
+  .settings {
+    margin-top: 2rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid #334155;
+    display: grid;
+    grid-template-columns: 1fr 80px;
+    gap: 0.6rem 1rem;
+    text-align: left;
+    color: #94a3b8;
+    font-size: 0.85rem;
+    align-items: center;
+  }
+  .settings input {
+    background: #0f172a;
+    color: #e2e8f0;
+    border: 1px solid #334155;
+    padding: 0.35rem;
+    width: 60px;
+    font-family: inherit;
+    border-radius: 4px;
+    text-align: center;
+  }
+  .progress {
+    height: 4px;
+    background: #334155;
+    border-radius: 2px;
+    overflow: hidden;
+    margin-bottom: 1rem;
+  }
+  .progress-fill {
+    height: 100%;
+    background: #6366f1;
+    transition: width 1s linear;
+  }
+</style>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback } = React;
+
+const PHASES = {
+  READY: "Ready",
+  WORK: "Work",
+  BREAK: "Break",
+  LONG: "Long Break",
+  DONE: "Done",
+};
+
+function format(sec) {
+  const m = Math.floor(sec / 60).toString().padStart(2, "0");
+  const s = (sec % 60).toString().padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+function phaseClass(phase) {
+  if (phase === PHASES.WORK) return "phase-work";
+  if (phase === PHASES.BREAK) return "phase-break";
+  if (phase === PHASES.LONG) return "phase-long";
+  if (phase === PHASES.DONE) return "phase-done";
+  return "phase-ready";
+}
+
+function beep() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain).connect(ctx.destination);
+    osc.frequency.value = 880;
+    osc.type = "sine";
+    gain.gain.setValueAtTime(0.2, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.6);
+  } catch (_) {}
+}
+
+function App() {
+  const [settings, setSettings] = useState({ work: 25, short: 5, long: 15, cycles: 4 });
+  const [phase, setPhase] = useState(PHASES.READY);
+  const [cycle, setCycle] = useState(0);
+  const [remaining, setRemaining] = useState(25 * 60);
+  const [total, setTotal] = useState(25 * 60);
+  const [running, setRunning] = useState(false);
+
+  const settingsRef = useRef(settings);
+  useEffect(() => { settingsRef.current = settings; }, [settings]);
+
+  const advance = useCallback(() => {
+    const s = settingsRef.current;
+    setPhase(prevPhase => {
+      if (prevPhase === PHASES.READY || prevPhase === PHASES.BREAK || prevPhase === PHASES.LONG) {
+        setCycle(prevCycle => {
+          const next = prevCycle + 1;
+          if (next > s.cycles) {
+            setRunning(false);
+            setPhase(PHASES.DONE);
+            setRemaining(0);
+            return prevCycle;
+          }
+          setRemaining(s.work * 60);
+          setTotal(s.work * 60);
+          return next;
+        });
+        return PHASES.WORK;
+      }
+      setCycle(prevCycle => {
+        if (prevCycle % 4 === 0) {
+          setRemaining(s.long * 60);
+          setTotal(s.long * 60);
+          setPhase(PHASES.LONG);
+        } else if (prevCycle >= s.cycles) {
+          setRunning(false);
+          setPhase(PHASES.DONE);
+          setRemaining(0);
+        } else {
+          setRemaining(s.short * 60);
+          setTotal(s.short * 60);
+          setPhase(PHASES.BREAK);
+        }
+        return prevCycle;
+      });
+      return prevPhase;
+    });
+    beep();
+  }, []);
+
+  useEffect(() => {
+    if (!running) return;
+    const id = setInterval(() => {
+      setRemaining(prev => {
+        if (prev <= 1) {
+          advance();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [running, advance]);
+
+  useEffect(() => {
+    document.title = `${format(remaining)} - ${phase}`;
+  }, [remaining, phase]);
+
+  const start = () => {
+    if (phase === PHASES.READY || phase === PHASES.DONE) {
+      setCycle(0);
+      advance();
+    }
+    setRunning(true);
+  };
+  const pause = () => setRunning(false);
+  const reset = () => {
+    setRunning(false);
+    setPhase(PHASES.READY);
+    setCycle(0);
+    setRemaining(settings.work * 60);
+    setTotal(settings.work * 60);
+  };
+  const skip = () => {
+    if (phase === PHASES.READY) return;
+    advance();
+  };
+
+  const updateSetting = (key, value) => {
+    const num = Math.max(1, parseInt(value) || 1);
+    const next = { ...settings, [key]: num };
+    setSettings(next);
+    if (!running && phase === PHASES.READY && key === "work") {
+      setRemaining(num * 60);
+      setTotal(num * 60);
+    }
+  };
+
+  const progress = total ? ((total - remaining) / total) * 100 : 0;
+
+  return (
+    <div className="card">
+      <h1>POMODORO</h1>
+      <div className="subtitle">focus · break · repeat</div>
+      <div className={`phase-pill ${phaseClass(phase)}`}>{phase}</div>
+      <div className="time">{format(remaining)}</div>
+      <div className="progress"><div className="progress-fill" style={{ width: `${progress}%` }} /></div>
+      <div className="cycle">Cycle {cycle} / {settings.cycles}</div>
+      <div className="controls">
+        {running ? (
+          <button onClick={pause}>Pause</button>
+        ) : (
+          <button className="primary" onClick={start}>Start</button>
+        )}
+        <button onClick={reset}>Reset</button>
+        <button onClick={skip}>Skip</button>
+      </div>
+      <div className="settings">
+        <label>Work (min)</label>
+        <input type="number" min="1" value={settings.work}
+               onChange={e => updateSetting("work", e.target.value)} />
+        <label>Short break</label>
+        <input type="number" min="1" value={settings.short}
+               onChange={e => updateSetting("short", e.target.value)} />
+        <label>Long break</label>
+        <input type="number" min="1" value={settings.long}
+               onChange={e => updateSetting("long", e.target.value)} />
+        <label>Cycles</label>
+        <input type="number" min="1" value={settings.cycles}
+               onChange={e => updateSetting("cycles", e.target.value)} />
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
